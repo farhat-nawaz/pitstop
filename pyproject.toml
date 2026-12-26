@@ -1,0 +1,36 @@
+[project]
+name = "mapper"
+version = "0.1.0"
+description = "Async Django 6.1 + Django Ninja API for cost-optimal USA fuel route planning"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "django>=6.1,<6.2",
+    "django-ninja>=1.4,<2.0",
+    "httpx>=0.28,<1.0",
+    "numpy>=2.2,<3.0",
+    "scipy>=1.15,<2.0",
+    "uvicorn[standard]>=0.34,<1.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3,<10.0",
+    "pytest-asyncio>=0.25,<2.0",
+    "pytest-django>=4.10,<5.0",
+    "ruff>=0.11,<1.0",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+python_files = ["tests.py", "test_*.py"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+extend-exclude = ["*/migrations/*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC"]
