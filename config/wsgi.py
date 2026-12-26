@@ -1,4 +1,4 @@
-"""WSGI config for the USA Fuel-Optimal Route Planner API."""
+"""WSGI config for the Pitstop API."""
 
 import os
 

@@ -1,4 +1,4 @@
-# USA Fuel-Optimal Route Planner API
+# Pitstop — USA Fuel-Optimal Route Planner API
 
 A high-performance, pure-JSON **async Django 6.1 + Django Ninja** API (served over **Uvicorn ASGI**) that computes driving routes between any two USA locations along with **globally cost-optimal fuel stops**, GeoJSON map data, and exact fuel spend.
 

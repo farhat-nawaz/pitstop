@@ -1,5 +1,5 @@
 [project]
-name = "mapper"
+name = "pitstop"
 version = "0.1.0"
 description = "Async Django 6.1 + Django Ninja API for cost-optimal USA fuel route planning"
 requires-python = ">=3.13,<3.14"

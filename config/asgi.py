@@ -1,4 +1,4 @@
-"""ASGI config for the USA Fuel-Optimal Route Planner API."""
+"""ASGI config for the Pitstop API."""
 
 import os
 

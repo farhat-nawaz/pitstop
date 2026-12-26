@@ -1,4 +1,4 @@
-"""Django settings for the USA Fuel-Optimal Route Planner API."""
+"""Django settings for the Pitstop API."""
 
 import os
 from pathlib import Path
@@ -77,7 +77,7 @@ DATABASES = {
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-        "LOCATION": "mapper-route-cache",
+        "LOCATION": "pitstop-route-cache",
         "TIMEOUT": int(os.environ.get("ROUTE_CACHE_TTL_SECONDS", "3600")),
     }
 }

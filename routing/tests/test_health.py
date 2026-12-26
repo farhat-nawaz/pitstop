@@ -28,5 +28,5 @@ async def test_health_and_openapi_via_django_async_client() -> None:
     openapi_resp = await client.get("/api/openapi.json")
     assert openapi_resp.status_code == 200
     schema = openapi_resp.json()
-    assert schema["info"]["title"] == "USA Fuel-Optimal Route Planner API"
+    assert schema["info"]["title"] == "Pitstop API"
     assert "/api/health" in schema["paths"]

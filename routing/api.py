@@ -18,7 +18,7 @@ from routing.schemas import (
 from routing.services.route_planner import RoutePlanner
 
 api = NinjaAPI(
-    title="USA Fuel-Optimal Route Planner API",
+    title="Pitstop API",
     version="1.0.0",
     description=(
         "Async pure-JSON API for computing USA driving routes with cost-optimal fuel stops "

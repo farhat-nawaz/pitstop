@@ -1,4 +1,4 @@
-"""Root URL configuration for the USA Fuel-Optimal Route Planner API."""
+"""Root URL configuration for the Pitstop API."""
 
 from django.contrib import admin
 from django.urls import path
