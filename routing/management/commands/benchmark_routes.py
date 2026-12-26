@@ -11,13 +11,16 @@ from django.core.management.base import BaseCommand, CommandError
 
 from routing.models import FuelStation, USPlace
 from routing.services.route_planner import RoutePlanner
+from routing.services.routing_providers import aclose_shared_http_client
 from routing.services.spatial_index import aget_station_index, reset_station_index
 
 BENCHMARK_ROUTES: tuple[tuple[str, str, str], ...] = (
-    ("Short (<=25 mi)", "Austin, TX", "Round Rock, TX"),
+    ("Short (~20 mi)", "Austin, TX", "Round Rock, TX"),
     ("Regional (<500 mi)", "Austin, TX", "Dallas, TX"),
+    ("West Coast (<500 mi)", "San Francisco, CA", "Los Angeles, CA"),
     ("Interstate (~800 mi)", "Chicago, IL", "New York, NY"),
-    ("Coast-to-Coast (~2800 mi)", "New York, NY", "Los Angeles, CA"),
+    ("Coast-to-Coast (E->W)", "New York, NY", "Los Angeles, CA"),
+    ("Coast-to-Coast (W->E)", "Los Angeles, CA", "New York, NY"),
 )
 
 
@@ -28,34 +31,37 @@ async def _run_benchmarks() -> list[dict]:
     planner = RoutePlanner()
     rows: list[dict] = []
 
-    for label, start, finish in BENCHMARK_ROUTES:
-        cache.clear()
+    try:
+        for label, start, finish in BENCHMARK_ROUTES:
+            cache.clear()
 
-        t_cold = time.perf_counter()
-        cold = await planner.plan_route(start=start, finish=finish)
-        cold_total_ms = (time.perf_counter() - t_cold) * 1000.0
+            t_cold = time.perf_counter()
+            cold = await planner.plan_route(start=start, finish=finish)
+            cold_total_ms = (time.perf_counter() - t_cold) * 1000.0
 
-        t_warm = time.perf_counter()
-        warm = await planner.plan_route(start=start, finish=finish)
-        warm_total_ms = (time.perf_counter() - t_warm) * 1000.0
+            t_warm = time.perf_counter()
+            warm = await planner.plan_route(start=start, finish=finish)
+            warm_total_ms = (time.perf_counter() - t_warm) * 1000.0
 
-        _verify_invariants(cold, warm, label)
+            _verify_invariants(cold, warm, label)
 
-        summary = cold["summary"]
-        rows.append(
-            {
-                "label": label,
-                "pair": f"{start} -> {finish}",
-                "miles": cold["route"]["total_distance_miles"],
-                "stops": summary["total_stops"],
-                "cost": summary["total_fuel_cost"],
-                "cold_ms": cold_total_ms,
-                "compute_ms": summary["compute_time_ms"],
-                "warm_ms": warm_total_ms,
-                "cold_calls": summary["external_api_calls"],
-                "warm_calls": warm["summary"]["external_api_calls"],
-            }
-        )
+            summary = cold["summary"]
+            rows.append(
+                {
+                    "label": label,
+                    "pair": f"{start} -> {finish}",
+                    "miles": cold["route"]["total_distance_miles"],
+                    "stops": summary["total_stops"],
+                    "cost": summary["total_fuel_cost"],
+                    "cold_ms": cold_total_ms,
+                    "compute_ms": summary["compute_time_ms"],
+                    "warm_ms": warm_total_ms,
+                    "cold_calls": summary["external_api_calls"],
+                    "warm_calls": warm["summary"]["external_api_calls"],
+                }
+            )
+    finally:
+        await aclose_shared_http_client()
 
     return rows
 
@@ -74,18 +80,25 @@ def _verify_invariants(cold: dict, warm: dict, label: str) -> None:
             f"[{label}] Expected 0 warm external calls, got {warm['summary']['external_api_calls']}"
         )
 
-    summed = sum((Decimal(s["cost"]) for s in stops), Decimal("0.00"))
-    if summed != Decimal(summary["total_fuel_cost"]):
+    summed_en_route = sum((Decimal(s["cost"]) for s in stops), Decimal("0.00"))
+    if summed_en_route != Decimal(summary["en_route_fuel_cost"]):
         raise CommandError(
-            f"[{label}] Cost mismatch: sum(stops)={summed} != total={summary['total_fuel_cost']}"
+            f"[{label}] En-route cost mismatch: sum(stops)={summed_en_route} "
+            f"!= {summary['en_route_fuel_cost']}"
+        )
+    expected_total = Decimal(summary["initial_fuel_cost"]) + summed_en_route
+    if expected_total != Decimal(summary["total_fuel_cost"]):
+        raise CommandError(
+            f"[{label}] Total cost mismatch: initial+en_route={expected_total} "
+            f"!= total={summary['total_fuel_cost']}"
         )
 
-    if total_miles <= 25.0:
+    if total_miles <= 500.0:
         if stops:
-            raise CommandError(f"[{label}] Expected 0 stops for <= 25 mi trip, got {len(stops)}")
+            raise CommandError(f"[{label}] Expected 0 stops for <= 500 mi trip, got {len(stops)}")
     else:
-        if not stops or stops[0]["mile_marker"] > 25.05:
-            raise CommandError(f"[{label}] First stop violates 5% (25 mi) initial fuel invariant.")
+        if not stops or stops[0]["mile_marker"] > 500.5:
+            raise CommandError(f"[{label}] First stop violates 500-mile full-tank starting range.")
         prev = 0.0
         for s in stops:
             if s["mile_marker"] - prev > 500.5:
@@ -107,14 +120,14 @@ class Command(BaseCommand):
         rows = asyncio.run(_run_benchmarks())
 
         header = (
-            f"{'Category':<26} {'Route':<32} {'Miles':>8} {'Stops':>5} "
+            f"{'Category':<24} {'Route':<36} {'Miles':>8} {'Stops':>5} "
             f"{'Cost':>9} {'Cold ms':>9} {'Calc ms':>8} {'Warm ms':>8} {'Calls':>5}"
         )
         self.stdout.write(header)
         self.stdout.write("-" * len(header))
         for r in rows:
             self.stdout.write(
-                f"{r['label']:<26} {r['pair']:<32} {r['miles']:>8.1f} {r['stops']:>5d} "
+                f"{r['label']:<24} {r['pair']:<36} {r['miles']:>8.1f} {r['stops']:>5d} "
                 f"{'$' + r['cost']:>9} {r['cold_ms']:>9.1f} {r['compute_ms']:>8.2f} "
                 f"{r['warm_ms']:>8.2f} {r['cold_calls']:>2d}/{r['warm_calls']:<2d}"
             )

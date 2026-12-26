@@ -1,4 +1,4 @@
-"""Exact minimum-cost refueling optimizer obeying 500-mile range, 10 MPG, and 5% start fuel."""
+"""Exact minimum-cost refueling optimizer obeying 500-mile range, 10 MPG, and full-tank start."""
 
 from __future__ import annotations
 
@@ -42,6 +42,8 @@ class FuelPlan:
     initial_fuel_gallons: float
     total_gallons_consumed: float
     total_gallons_purchased: float
+    initial_fuel_cost: Decimal
+    en_route_fuel_cost: Decimal
     total_fuel_cost: Decimal
     average_price_per_gallon: Decimal | None
     fuel_on_arrival_at_finish_miles: float
@@ -80,7 +82,6 @@ def _collapse_same_mile_stations(
                 station=candidate.station,
                 mile_marker=clamped_mile,
                 detour_miles=candidate.detour_miles,
-                corridor_tier_miles=candidate.corridor_tier_miles,
             )
         )
         if not collapsed or (normalized.mile_marker - collapsed[-1].mile_marker) > _EPSILON_MILES:
@@ -124,25 +125,44 @@ def optimize_fuel_stops(
     total_distance_miles: float,
     max_range_miles: float = 500.0,
     mpg: float = 10.0,
-    initial_fuel_fraction: float = 0.05,
+    initial_fuel_fraction: float = 1.0,
 ) -> FuelPlan:
     """Compute the globally minimum-cost refueling plan along a 1D route.
 
     Invariants:
     - Vehicle starts at mile 0 with ``initial_fuel_fraction * max_range_miles`` of fuel
-      (default 5% = 25.0 miles = 2.5 gallons).
+      (default 100% = 500.0 miles = 50.0 gallons).
     - Tank capacity never exceeds ``max_range_miles`` (500.0 miles = 50.0 gallons).
-    - Short trips with ``total_distance_miles <= initial_fuel_miles`` finish with 0 stops.
-    - Arrival fuel target at the destination is 0.0 miles for minimum spend.
+    - Trips with ``total_distance_miles <= initial_fuel_miles`` require 0 en-route stops.
+    - Initial tank fuel burned (``min(total_distance_miles, initial_fuel_miles) / mpg``) is
+      valued at the first corridor station's retail price (when available) so ``total_fuel_cost``
+      accounts for all fuel consumed across the trip without leaving starting fuel uncosted.
+    - Arrival fuel target at the destination is 0.0 miles for trips requiring refueling.
     """
     _validate_parameters(total_distance_miles, max_range_miles, mpg, initial_fuel_fraction)
 
     initial_fuel_miles = initial_fuel_fraction * max_range_miles
     initial_fuel_gallons = initial_fuel_miles / mpg
     total_gallons_consumed = total_distance_miles / mpg
+    mpg_dec = Decimal(str(mpg))
 
-    # Short-trip invariant: finish on initial fuel with 0 stops and $0.00 spent.
+    stations = _collapse_same_mile_stations(candidates, total_distance_miles)
+    initial_burned_miles = min(total_distance_miles, initial_fuel_miles)
+    if initial_burned_miles > _EPSILON_MILES and stations:
+        initial_burned_gal_dec = Decimal(f"{initial_burned_miles:.6f}") / mpg_dec
+        initial_fuel_cost = (
+            initial_burned_gal_dec * stations[0].station.retail_price
+        ).quantize(_CENT, rounding=ROUND_HALF_UP)
+    else:
+        initial_fuel_cost = Decimal("0.00")
+
+    # Single-tank trip: finish on initial fuel with 0 en-route stops.
     if total_distance_miles <= initial_fuel_miles + _EPSILON_MILES:
+        avg_price = (
+            stations[0].station.retail_price.quantize(_MILLI, rounding=ROUND_HALF_UP)
+            if initial_burned_miles > _EPSILON_MILES and stations
+            else None
+        )
         return FuelPlan(
             stops=(),
             total_distance_miles=total_distance_miles,
@@ -152,12 +172,15 @@ def optimize_fuel_stops(
             initial_fuel_gallons=round(initial_fuel_gallons, 4),
             total_gallons_consumed=round(total_gallons_consumed, 4),
             total_gallons_purchased=0.0,
-            total_fuel_cost=Decimal("0.00"),
-            average_price_per_gallon=None,
-            fuel_on_arrival_at_finish_miles=max(0.0, initial_fuel_miles - total_distance_miles),
+            initial_fuel_cost=initial_fuel_cost,
+            en_route_fuel_cost=Decimal("0.00"),
+            total_fuel_cost=initial_fuel_cost,
+            average_price_per_gallon=avg_price,
+            fuel_on_arrival_at_finish_miles=round(
+                max(0.0, initial_fuel_miles - total_distance_miles), 4
+            ),
         )
 
-    stations = _collapse_same_mile_stations(candidates, total_distance_miles)
     if not stations or stations[0].mile_marker > initial_fuel_miles + _EPSILON_MILES:
         nearest_mile = stations[0].mile_marker if stations else None
         raise InsufficientFuelCoverageError(
@@ -194,7 +217,6 @@ def optimize_fuel_stops(
     idx = 0
     fuel = initial_fuel_miles - miles[0]
     stops: list[FuelStopPlan] = []
-    mpg_dec = Decimal(str(mpg))
 
     while True:
         cur_mile = miles[idx]
@@ -295,13 +317,14 @@ def optimize_fuel_stops(
         fuel = max(0.0, fuel - dist_to_next)
         idx = best_next_idx
 
-    total_cost = sum((s.cost for s in stops), Decimal("0.00"))
+    en_route_fuel_cost = sum((s.cost for s in stops), Decimal("0.00"))
+    total_fuel_cost = initial_fuel_cost + en_route_fuel_cost
     total_gallons_purchased = sum(s.gallons_purchased for s in stops)
     avg_price = (
-        (total_cost / Decimal(str(total_gallons_purchased))).quantize(
+        (total_fuel_cost / Decimal(f"{total_gallons_consumed:.6f}")).quantize(
             _MILLI, rounding=ROUND_HALF_UP
         )
-        if total_gallons_purchased > 0.0
+        if total_gallons_consumed > 0.0
         else None
     )
 
@@ -314,7 +337,9 @@ def optimize_fuel_stops(
         initial_fuel_gallons=round(initial_fuel_gallons, 4),
         total_gallons_consumed=round(total_gallons_consumed, 4),
         total_gallons_purchased=round(total_gallons_purchased, 4),
-        total_fuel_cost=total_cost,
+        initial_fuel_cost=initial_fuel_cost,
+        en_route_fuel_cost=en_route_fuel_cost,
+        total_fuel_cost=total_fuel_cost,
         average_price_per_gallon=avg_price,
         fuel_on_arrival_at_finish_miles=round(fuel_at_finish, 4),
     )

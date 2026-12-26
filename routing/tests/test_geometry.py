@@ -8,13 +8,10 @@ from routing.services.geometry import (
     arc_miles_to_chord_miles,
     chord_miles_to_arc_miles,
     compute_bounds,
-    decode_polyline,
-    encode_polyline,
     haversine_miles,
     haversine_vectorized_miles,
     latlon_to_ecef_miles,
     resample_route_polyline,
-    simplify_polyline,
 )
 
 
@@ -124,49 +121,3 @@ def test_compute_bounds_happy_and_empty() -> None:
 
     with pytest.raises(ValueError, match="empty"):
         compute_bounds([])
-
-
-def test_encode_and_decode_polyline_matches_google_reference_vector() -> None:
-    # Google official spec vector: (lat=38.5, lon=-120.2), (40.7, -120.95), (43.252, -126.453)
-    geojson_coords = [(-120.2, 38.5), (-120.95, 40.7), (-126.453, 43.252)]
-    encoded = encode_polyline(geojson_coords)
-    assert encoded == "_p~iF~ps|U_ulLnnqC_mqNvxq`@"
-
-    decoded = decode_polyline(encoded)
-    assert len(decoded) == len(geojson_coords)
-    for (lon_d, lat_d), (lon_e, lat_e) in zip(decoded, geojson_coords, strict=True):
-        assert lon_d == pytest.approx(lon_e, abs=1e-5)
-        assert lat_d == pytest.approx(lat_e, abs=1e-5)
-
-    assert encode_polyline([]) == ""
-    assert decode_polyline("") == []
-
-    with pytest.raises(ValueError, match="Truncated"):
-        decode_polyline("_p~iF~ps|")  # truncated second coordinate
-
-
-def test_simplify_polyline_preserves_endpoints_shape_and_limits() -> None:
-    # Sharp L-shape with many collinear intermediate points -> corner MUST survive simplification
-    leg_a = [(-100.0 + i * 0.1, 30.0) for i in range(50)]
-    leg_b = [(-95.0, 30.0 + i * 0.1) for i in range(1, 51)]
-    l_shape = leg_a + leg_b
-
-    simplified = simplify_polyline(l_shape, max_points=10)
-    assert len(simplified) <= 10
-    assert simplified[0] == l_shape[0]
-    assert simplified[-1] == l_shape[-1]
-    # Corner (-95.0, 30.0) must be preserved
-    assert any(
-        abs(lon - (-95.0)) < 0.2 and abs(lat - 30.0) < 0.2 for lon, lat in simplified
-    )
-
-    # Already small enough -> unchanged
-    small = [(-97.0, 30.0), (-96.0, 31.0), (-95.0, 32.0)]
-    assert simplify_polyline(small, max_points=5) == small
-
-    # Degenerate zero-span polyline
-    same = [(-97.0, 30.0)] * 20
-    assert simplify_polyline(same, max_points=5) == [(-97.0, 30.0), (-97.0, 30.0)]
-
-    with pytest.raises(ValueError, match="at least 2"):
-        simplify_polyline(small, max_points=1)

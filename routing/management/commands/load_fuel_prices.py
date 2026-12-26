@@ -75,7 +75,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options) -> None:
         if options["csv"]:
             csv_path = Path(options["csv"])
-        elif options["from_geocoded"]:
+        elif options["from_geocoded"] or not DEFAULT_RAW_CSV.is_file():
             csv_path = DEFAULT_GEOCODED_CSV
         else:
             csv_path = DEFAULT_RAW_CSV

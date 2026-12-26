@@ -44,12 +44,34 @@ def _photon_feature(
     }
 
 
-def test_is_within_us_bounds_conus_alaska_hawaii_and_rejections() -> None:
-    assert is_within_us_bounds(30.2672, -97.7431) is True  # Austin, TX (CONUS)
-    assert is_within_us_bounds(40.7128, -74.0060) is True  # New York, NY (CONUS)
+def test_is_within_us_bounds_conus_alaska_hawaii_and_border_rejections() -> None:
+    # US interior and border cities (CONUS, Alaska, Hawaii)
+    assert is_within_us_bounds(30.2672, -97.7431) is True  # Austin, TX
+    assert is_within_us_bounds(40.7128, -74.0060) is True  # New York, NY
+    assert is_within_us_bounds(42.3314, -83.0458) is True  # Detroit, MI
+    assert is_within_us_bounds(42.8864, -78.8784) is True  # Buffalo, NY
+    assert is_within_us_bounds(32.7157, -117.1611) is True  # San Diego, CA
+    assert is_within_us_bounds(31.7619, -106.4850) is True  # El Paso, TX
+    assert is_within_us_bounds(24.5551, -81.7800) is True  # Key West, FL
+    assert is_within_us_bounds(47.6062, -122.3321) is True  # Seattle, WA
     assert is_within_us_bounds(61.2181, -149.9003) is True  # Anchorage, AK
+    assert is_within_us_bounds(58.3019, -134.4197) is True  # Juneau, AK
     assert is_within_us_bounds(21.3069, -157.8583) is True  # Honolulu, HI
 
+    # Border-adjacent Canadian, Mexican, and Caribbean cities must be rejected
+    assert is_within_us_bounds(43.6532, -79.3832) is False  # Toronto, ON
+    assert is_within_us_bounds(45.5017, -73.5673) is False  # Montreal, QC
+    assert is_within_us_bounds(45.4215, -75.6972) is False  # Ottawa, ON
+    assert is_within_us_bounds(49.2827, -123.1207) is False  # Vancouver, BC
+    assert is_within_us_bounds(48.4284, -123.3656) is False  # Victoria, BC
+    assert is_within_us_bounds(42.3149, -83.0364) is False  # Windsor, ON
+    assert is_within_us_bounds(32.5149, -117.0382) is False  # Tijuana, MX
+    assert is_within_us_bounds(25.6866, -100.3161) is False  # Monterrey, MX
+    assert is_within_us_bounds(31.6904, -106.4245) is False  # Ciudad Juarez, MX
+    assert is_within_us_bounds(25.0443, -77.3504) is False  # Nassau, Bahamas
+    assert is_within_us_bounds(23.1136, -82.3666) is False  # Havana, Cuba
+
+    # Distant / non-finite rejections
     assert is_within_us_bounds(0.0, 0.0) is False  # Null Island
     assert is_within_us_bounds(51.5074, -0.1278) is False  # London
     assert is_within_us_bounds(35.6762, 139.6503) is False  # Tokyo
@@ -106,9 +128,13 @@ async def test_resolve_rejects_malformed_inputs(bad_input) -> None:
     "non_us_input",
     [
         {"lat": 51.5074, "lon": -0.1278},
+        {"lat": 43.6532, "lon": -79.3832},  # Toronto, ON
+        {"lat": 32.5149, "lon": -117.0382},  # Tijuana, MX
+        {"lat": 25.0443, "lon": -77.3504},  # Nassau, Bahamas
         {"lat": 0.0, "lon": 0.0},
         {"lat": 19.4326, "lon": -99.1332},
         "51.5074, -0.1278",
+        "43.6532, -79.3832",
         "Toronto, ON",
         "Calgary, AB",
         "Vancouver, BC, Canada",
@@ -248,20 +274,27 @@ async def test_photon_fallback_resolves_street_address_and_caches_subsequent_cal
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_photon_selects_us_feature_among_mixed_results_and_rejects_foreign_only() -> None:
+async def test_photon_rejects_non_us_top_match_even_when_us_homonym_follows() -> None:
     def mixed_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             json={
                 "features": [
-                    _photon_feature(lon=2.3522, lat=48.8566, countrycode="FR", name="Paris"),
                     _photon_feature(
-                        lon=-95.5555,
-                        lat=33.6609,
+                        lon=-6.2603,
+                        lat=53.3498,
+                        countrycode="IE",
+                        name="Dublin",
+                        city="Dublin",
+                        state="Leinster",
+                    ),
+                    _photon_feature(
+                        lon=-83.1141,
+                        lat=40.0992,
                         countrycode="US",
-                        name="Paris",
-                        city="Paris",
-                        state="Texas",
+                        name="Dublin",
+                        city="Dublin",
+                        state="Ohio",
                     ),
                 ]
             },
@@ -269,9 +302,8 @@ async def test_photon_selects_us_feature_among_mixed_results_and_rejects_foreign
 
     async with _mock_client(mixed_handler) as client:
         resolver = LocationResolver(http_client=client)
-        loc = await resolver.resolve("Paris Landmark")
-        assert loc.latitude == pytest.approx(33.6609)
-        assert loc.external_calls == 1
+        with pytest.raises(NonUSLocationError):
+            await resolver.resolve("Dublin, Ireland")
 
     def foreign_only_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(

@@ -1,18 +1,13 @@
-"""RFC 7946 GeoJSON FeatureCollection and stateless geojson.io map preview URL builders."""
+"""RFC 7946 GeoJSON FeatureCollection builder for driving routes and optimal fuel stops."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from typing import Any
-from urllib.parse import quote
 
 from routing.services.fuel_optimizer import FuelStopPlan
 from routing.services.geocoding import ResolvedLocation
-from routing.services.geometry import simplify_polyline
 from routing.services.routing_providers import RouteResult
-
-GEOJSON_IO_PREFIX = "https://geojson.io/#data=data:application/json,"
 
 
 def _stop_feature(stop: FuelStopPlan) -> dict[str, Any]:
@@ -99,67 +94,3 @@ def build_route_geojson(
         "type": "FeatureCollection",
         "features": features,
     }
-
-
-def build_map_preview_url(
-    *,
-    start: ResolvedLocation,
-    finish: ResolvedLocation,
-    route: RouteResult,
-    fuel_stops: Sequence[FuelStopPlan],
-    max_route_points: int = 80,
-) -> str:
-    """Build a compact, stateless geojson.io URL requiring 0 backend calls and 0 HTML."""
-    simplified = simplify_polyline(route.coordinates, max_points=max_route_points)
-    compact_features: list[dict[str, Any]] = [
-        {
-            "type": "Feature",
-            "properties": {"kind": "route", "stroke": "#2563eb", "stroke-width": 4},
-            "geometry": {
-                "type": "LineString",
-                "coordinates": [[round(lon, 4), round(lat, 4)] for lon, lat in simplified],
-            },
-        },
-        {
-            "type": "Feature",
-            "properties": {"kind": "start", "label": start.label, "marker-color": "#16a34a"},
-            "geometry": {
-                "type": "Point",
-                "coordinates": [round(start.longitude, 4), round(start.latitude, 4)],
-            },
-        },
-        {
-            "type": "Feature",
-            "properties": {"kind": "finish", "label": finish.label, "marker-color": "#dc2626"},
-            "geometry": {
-                "type": "Point",
-                "coordinates": [round(finish.longitude, 4), round(finish.latitude, 4)],
-            },
-        },
-    ]
-    for stop in fuel_stops:
-        compact_features.append(
-            {
-                "type": "Feature",
-                "properties": {
-                    "stop": stop.sequence,
-                    "name": stop.station.name,
-                    "price": f"${stop.price_per_gallon:.3f}/gal",
-                    "cost": f"${stop.cost:.2f}",
-                    "marker-color": "#f59e0b",
-                },
-                "geometry": {
-                    "type": "Point",
-                    "coordinates": [
-                        round(stop.station.longitude, 4),
-                        round(stop.station.latitude, 4),
-                    ],
-                },
-            }
-        )
-
-    compact_json = json.dumps(
-        {"type": "FeatureCollection", "features": compact_features},
-        separators=(",", ":"),
-    )
-    return GEOJSON_IO_PREFIX + quote(compact_json, safe="")

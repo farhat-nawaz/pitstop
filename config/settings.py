@@ -93,13 +93,10 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # --- Domain & Vehicle Invariants ---
 VEHICLE_MAX_RANGE_MILES = 500.0
 VEHICLE_MPG = 10.0
-VEHICLE_INITIAL_FUEL_FRACTION = 0.05  # 5% initial tank = 2.5 gal / 25.0 miles
+VEHICLE_INITIAL_FUEL_FRACTION = 1.0  # Full 500.0-mile (50.0 gal) tank at departure
 
 # --- External Provider & Spatial Configuration ---
-ROUTING_PROVIDER = os.environ.get("ROUTING_PROVIDER", "osrm").strip().lower()
 OSRM_BASE_URL = os.environ.get("OSRM_BASE_URL", "https://router.project-osrm.org").rstrip("/")
-ORS_API_KEY = os.environ.get("ORS_API_KEY", "").strip()
-ORS_BASE_URL = os.environ.get("ORS_BASE_URL", "https://api.openrouteservice.org").rstrip("/")
 PHOTON_BASE_URL = os.environ.get("PHOTON_BASE_URL", "https://photon.komoot.io").rstrip("/")
 HTTP_TIMEOUT_SECONDS = float(os.environ.get("HTTP_TIMEOUT_SECONDS", "10.0"))
 DEFAULT_CORRIDOR_MILES = float(os.environ.get("DEFAULT_CORRIDOR_MILES", "10.0"))

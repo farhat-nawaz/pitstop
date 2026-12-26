@@ -28,7 +28,7 @@ class RoutePlanRequest(Schema):
         default=10.0,
         gt=0.0,
         le=100.0,
-        description="Base off-route station search corridor radius in miles (default 10.0).",
+        description="Strict off-route station search corridor radius in miles (default 10.0).",
     )
 
 
@@ -56,8 +56,6 @@ class RouteMapSchema(Schema):
     total_distance_miles: float
     estimated_duration_minutes: float
     bounds: list[float]
-    encoded_polyline: str
-    map_preview_url: str
     geojson: GeoJSONFeatureCollectionSchema
 
 
@@ -87,6 +85,8 @@ class RouteSummarySchema(Schema):
     total_stops: int
     total_gallons_consumed: float
     total_gallons_purchased: float
+    initial_fuel_cost: str
+    en_route_fuel_cost: str
     total_fuel_cost: str
     average_price_per_gallon: str | None
     external_api_calls: int

@@ -14,7 +14,7 @@ async def test_health_endpoint_via_ninja_async_client() -> None:
         "routing_provider": "osrm",
         "vehicle_max_range_miles": 500.0,
         "vehicle_mpg": 10.0,
-        "initial_fuel_percent": 5.0,
+        "initial_fuel_percent": 100.0,
     }
 
 

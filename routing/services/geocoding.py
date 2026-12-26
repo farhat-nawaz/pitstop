@@ -17,12 +17,165 @@ from django.core.cache import cache
 from routing.constants import normalize_place_name, normalize_state
 from routing.exceptions import InvalidLocationError, NonUSLocationError, UpstreamServiceError
 from routing.models import USPlace
+from routing.services.routing_providers import get_shared_http_client
 
-# Tight bounding boxes for Contiguous US (CONUS), Alaska, and Hawaii.
-_US_REGION_BOXES: tuple[tuple[float, float, float, float], ...] = (
-    (24.3963, 49.3844, -124.8489, -66.8854),  # Contiguous 48 states + DC
-    (51.2000, 71.5388, -179.1506, -129.9795),  # Alaska
-    (18.9100, 22.2356, -160.2471, -154.8068),  # Hawaii
+# Offline US border polygons (lat, lon) covering CONUS, Alaska (west & east of 180°), and Hawaii.
+# Tightly follows US international borders so nearby foreign cities (Toronto, Montreal, Ottawa,
+# Vancouver, Victoria, Windsor, Tijuana, Mexicali, Juarez, Monterrey, Nassau, Havana) are rejected.
+_CONUS_POLYGON: tuple[tuple[float, float], ...] = (
+    # Northwest Washington (Strait of Juan de Fuca south of Victoria, BC)
+    (48.39, -124.85),
+    (48.35, -123.35),
+    (48.46, -123.22),
+    (48.78, -123.25),
+    (49.00, -123.15),
+    # 49th parallel across WA, ID, MT, ND, MN to Lake of the Woods
+    (49.00, -95.15),
+    (49.39, -95.15),
+    (49.39, -94.75),
+    (48.95, -94.60),
+    (48.64, -93.30),
+    (48.10, -90.80),
+    (48.02, -89.49),
+    (48.30, -88.35),
+    (47.50, -85.80),
+    (46.52, -84.35),
+    (46.12, -83.85),
+    (46.02, -83.40),
+    (44.20, -82.40),
+    (43.00, -82.40),
+    (42.63, -82.48),
+    (42.33, -82.92),
+    (42.322, -83.045),
+    (42.10, -83.12),
+    (41.68, -82.65),
+    (42.88, -78.92),
+    (43.095, -79.065),
+    (43.28, -79.06),
+    (43.38, -78.50),
+    (43.62, -76.80),
+    (44.16, -76.38),
+    (44.74, -75.50),
+    (44.92, -75.18),
+    (45.00, -74.75),
+    (45.01, -71.50),
+    (45.32, -71.08),
+    (46.60, -70.00),
+    (47.46, -69.23),
+    (47.38, -68.10),
+    (47.20, -67.78),
+    (45.65, -67.40),
+    (45.22, -67.18),
+    (44.84, -66.90),
+    # Atlantic Coast & Florida (excluding Bahamas & Cuba)
+    (41.50, -69.50),
+    (39.00, -73.80),
+    (35.20, -75.30),
+    (30.50, -81.00),
+    (27.00, -79.80),
+    (25.10, -79.90),
+    (24.45, -80.80),
+    (24.45, -82.05),
+    (25.20, -82.20),
+    (28.50, -83.50),
+    (29.80, -85.50),
+    (28.80, -89.00),
+    (28.80, -95.00),
+    (25.85, -97.10),
+    # US-Mexico border (Rio Grande -> NM -> AZ -> CA)
+    (25.86, -97.45),
+    (25.89, -97.50),
+    (26.07, -98.28),
+    (26.36, -98.88),
+    (26.40, -99.10),
+    (26.55, -99.16),
+    (27.02, -99.45),
+    (27.35, -99.51),
+    (27.49, -99.51),
+    (28.70, -100.51),
+    (29.36, -100.95),
+    (29.75, -101.60),
+    (28.95, -103.15),
+    (29.38, -104.22),
+    (29.55, -104.40),
+    (31.73, -106.45),
+    (31.78, -106.54),
+    (31.78, -108.21),
+    (31.33, -108.21),
+    (31.33, -111.08),
+    (32.49, -114.81),
+    (32.68, -114.78),
+    (32.65, -115.45),
+    (32.53, -117.13),
+    # Pacific Coast back to Washington
+    (33.40, -118.60),
+    (34.50, -120.80),
+    (37.80, -123.10),
+    (40.45, -124.55),
+    (42.85, -124.65),
+    (46.25, -124.30),
+)
+
+_ALASKA_POLYGON: tuple[tuple[float, float], ...] = (
+    (71.55, -156.50),
+    (70.50, -141.00),
+    (60.30, -141.00),
+    (59.80, -139.00),
+    (59.52, -135.20),
+    (58.50, -133.60),
+    (56.00, -129.95),
+    (55.85, -130.00),
+    (54.65, -130.60),
+    (54.55, -134.50),
+    (58.50, -140.00),
+    (56.00, -153.50),
+    (51.15, -166.00),
+    (51.15, -179.99),
+    (53.50, -179.99),
+    (60.50, -173.50),
+    (64.00, -172.00),
+    (66.00, -168.95),
+    (68.50, -167.00),
+    (70.50, -163.50),
+)
+
+_ALASKA_EAST_ALEUTIANS_POLYGON: tuple[tuple[float, float], ...] = (
+    (51.50, 172.30),
+    (51.50, 180.00),
+    (53.50, 180.00),
+    (53.50, 172.30),
+)
+
+_HAWAII_POLYGON: tuple[tuple[float, float], ...] = (
+    (22.35, -160.35),
+    (22.35, -159.20),
+    (21.75, -157.50),
+    (21.05, -155.80),
+    (19.65, -154.75),
+    (19.25, -154.85),
+    (18.85, -155.40),
+    (18.85, -156.20),
+    (20.50, -157.50),
+    (21.20, -158.40),
+    (21.70, -160.35),
+)
+
+_US_POLYGONS: tuple[tuple[tuple[float, float], ...], ...] = (
+    _CONUS_POLYGON,
+    _ALASKA_POLYGON,
+    _ALASKA_EAST_ALEUTIANS_POLYGON,
+    _HAWAII_POLYGON,
+)
+
+# Precomputed (lat_min, lat_max, lon_min, lon_max) per polygon for fast bbox rejection.
+_US_POLYGON_BBOXES: tuple[tuple[float, float, float, float], ...] = tuple(
+    (
+        min(lat for lat, _ in poly),
+        max(lat for lat, _ in poly),
+        min(lon for _, lon in poly),
+        max(lon for _, lon in poly),
+    )
+    for poly in _US_POLYGONS
 )
 
 _CANADIAN_PROVINCE_CODES: frozenset[str] = frozenset(
@@ -77,14 +230,40 @@ class ResolvedLocation:
     external_calls: int = 0
 
 
+def _point_in_polygon(
+    latitude: float,
+    longitude: float,
+    polygon: tuple[tuple[float, float], ...],
+) -> bool:
+    """Ray-casting point-in-polygon check over (lat, lon) vertices."""
+    inside = False
+    n = len(polygon)
+    j = n - 1
+    for i in range(n):
+        yi, xi = polygon[i]
+        yj, xj = polygon[j]
+        if ((yi > latitude) != (yj > latitude)) and (
+            longitude < (xj - xi) * (latitude - yi) / (yj - yi) + xi
+        ):
+            inside = not inside
+        j = i
+    return inside
+
+
 def is_within_us_bounds(latitude: float, longitude: float) -> bool:
-    """Return True if coordinates are finite and fall inside CONUS, Alaska, or Hawaii."""
+    """Return True if coordinates are finite and fall inside the US border polygons."""
     if not (math.isfinite(latitude) and math.isfinite(longitude)):
         return False
-    return any(
-        lat_min <= latitude <= lat_max and lon_min <= longitude <= lon_max
-        for lat_min, lat_max, lon_min, lon_max in _US_REGION_BOXES
-    )
+    for (lat_min, lat_max, lon_min, lon_max), polygon in zip(
+        _US_POLYGON_BBOXES, _US_POLYGONS, strict=True
+    ):
+        if (
+            lat_min <= latitude <= lat_max
+            and lon_min <= longitude <= lon_max
+            and _point_in_polygon(latitude, longitude, polygon)
+        ):
+            return True
+    return False
 
 
 def _validate_us_coordinates(latitude: float, longitude: float, query: str) -> None:
@@ -306,16 +485,13 @@ class LocationResolver:
         if not features:
             raise InvalidLocationError(f"Could not resolve location: '{query}'.")
 
-        us_feature: dict[str, Any] | None = None
-        for feature in features:
-            props = feature.get("properties") or {}
-            country = str(props.get("countrycode") or "").strip().upper()
-            if country == "US":
-                us_feature = feature
-                break
-
-        if us_feature is None:
+        top_feature = features[0]
+        if not isinstance(top_feature, dict):
+            raise UpstreamServiceError("Geocoding service returned malformed feature entry.")
+        top_props = top_feature.get("properties") or {}
+        if str(top_props.get("countrycode") or "").strip().upper() != "US":
             raise NonUSLocationError(f"Location '{query}' is outside the United States.")
+        us_feature = top_feature
 
         coords = (us_feature.get("geometry") or {}).get("coordinates")
         if not isinstance(coords, list) or len(coords) < 2:
@@ -350,12 +526,9 @@ class LocationResolver:
     async def _fetch_photon(self, query: str) -> dict[str, Any]:
         url = f"{self._photon_base_url}/api"
         params = {"q": query, "limit": 5}
+        client = self._http_client if self._http_client is not None else get_shared_http_client()
         try:
-            if self._http_client is not None:
-                response = await self._http_client.get(url, params=params, timeout=self._timeout)
-            else:
-                async with httpx.AsyncClient(timeout=self._timeout) as client:
-                    response = await client.get(url, params=params)
+            response = await client.get(url, params=params, timeout=self._timeout)
             response.raise_for_status()
             data = response.json()
         except httpx.TimeoutException as exc:

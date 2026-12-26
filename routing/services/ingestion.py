@@ -15,6 +15,7 @@ from django.db import transaction
 
 from routing.constants import normalize_place_name, normalize_state
 from routing.models import FuelStation, USPlace
+from routing.services.spatial_index import reset_station_index
 
 logger = logging.getLogger(__name__)
 
@@ -404,6 +405,7 @@ def persist_fuel_stations(stations: list[GeocodedStationRow]) -> int:
     with transaction.atomic():
         FuelStation.objects.all().delete()
         FuelStation.objects.bulk_create(objects, batch_size=BATCH_SIZE)
+    reset_station_index()
     return len(objects)
 
 

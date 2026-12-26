@@ -22,7 +22,7 @@ api = NinjaAPI(
     version="1.0.0",
     description=(
         "Async pure-JSON API for computing USA driving routes with cost-optimal fuel stops "
-        "(500-mile max range, 10 MPG, 5% initial fuel invariant)."
+        "(500-mile max range, 10 MPG, full-tank start)."
     ),
 )
 
@@ -65,7 +65,7 @@ async def health_check(request: HttpRequest) -> HealthResponse:
     """Async liveness check exposing active vehicle invariants and routing provider."""
     return HealthResponse(
         status="ok",
-        routing_provider=settings.ROUTING_PROVIDER,
+        routing_provider="osrm",
         vehicle_max_range_miles=settings.VEHICLE_MAX_RANGE_MILES,
         vehicle_mpg=settings.VEHICLE_MPG,
         initial_fuel_percent=settings.VEHICLE_INITIAL_FUEL_FRACTION * 100.0,

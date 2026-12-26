@@ -5,14 +5,18 @@ import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
+from routing.management.commands import load_fuel_prices as load_fuel_prices_cmd
 from routing.models import FuelStation, USPlace
 from routing.services.ingestion import (
+    GeocodedStationRow,
     build_us_place_lookup,
     export_geocoded_csv,
     geocode_stations,
     is_valid_us_coordinate,
     parse_and_clean_fuel_csv,
+    persist_fuel_stations,
 )
+from routing.services.spatial_index import get_station_index, reset_station_index
 
 HEADER = "OPIS Truckstop ID,Truckstop Name,Address,City,State,Rack ID,Retail Price\n"
 GEOCODED_HEADER = (
@@ -344,3 +348,52 @@ def test_export_geocoded_csv_creates_parent_directories(tmp_path: Path) -> None:
     export_geocoded_csv([], nested)
     assert nested.is_file()
     assert nested.read_text(encoding="utf-8").startswith("OPIS Truckstop ID,")
+
+
+@pytest.mark.django_db
+def test_load_fuel_prices_falls_back_to_geocoded_csv_when_raw_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    geocoded_csv = _write_csv(
+        tmp_path,
+        "fuel-prices-geocoded.csv",
+        GEOCODED_HEADER + "42,FALLBACK STOP,I-35,Austin,TX,100,2.999,30.2672,-97.7431,us_place\n",
+    )
+    monkeypatch.setattr(load_fuel_prices_cmd, "DEFAULT_RAW_CSV", tmp_path / "absent.csv")
+    monkeypatch.setattr(load_fuel_prices_cmd, "DEFAULT_GEOCODED_CSV", geocoded_csv)
+
+    call_command("load_fuel_prices")
+    assert FuelStation.objects.count() == 1
+    assert FuelStation.objects.get(opis_id=42).name == "FALLBACK STOP"
+
+
+@pytest.mark.django_db
+def test_persist_fuel_stations_resets_cached_spatial_index() -> None:
+    reset_station_index()
+    try:
+        idx_before = get_station_index()
+        assert len(idx_before) == 0
+
+        persist_fuel_stations(
+            [
+                GeocodedStationRow(
+                    opis_id=999,
+                    name="FRESH STOP",
+                    address="I-35",
+                    city="Austin",
+                    state="TX",
+                    rack_id=1,
+                    retail_price=Decimal("3.050"),
+                    latitude=30.2672,
+                    longitude=-97.7431,
+                    geocode_source=FuelStation.GeocodeSource.US_PLACE,
+                )
+            ]
+        )
+
+        idx_after = get_station_index()
+        assert idx_after is not idx_before
+        assert len(idx_after) == 1
+    finally:
+        reset_station_index()

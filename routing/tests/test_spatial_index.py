@@ -76,54 +76,43 @@ def _reset_singleton() -> None:
     reset_station_index()
 
 
-def test_empty_index_handles_all_queries_gracefully() -> None:
+def test_empty_index_handles_queries_gracefully() -> None:
     index = StationSpatialIndex([])
     assert len(index) == 0
     route = _east_west_route(100.0)
     assert index.find_stations_along_route(route, corridor_miles=10.0) == []
-    assert index.find_corridor_with_adaptive_widening(route, corridor_miles=10.0) == []
 
 
-@pytest.mark.parametrize(
-    ("kwargs", "match"),
-    [
-        ({"corridor_miles": 0.0}, "corridor_miles"),
-        ({"corridor_miles": -5.0}, "corridor_miles"),
-        ({"corridor_miles": float("nan")}, "corridor_miles"),
-        ({"corridor_miles": float("inf")}, "corridor_miles"),
-        ({"initial_range_miles": -1.0}, "initial_range_miles"),
-        ({"max_range_miles": 0.0}, "max_range_miles"),
-        ({"widening_tiers": (25.0, -10.0)}, "widening_tiers"),
-    ],
-)
-def test_invalid_query_parameters_raise_value_error(kwargs: dict, match: str) -> None:
+@pytest.mark.parametrize("bad_corridor", [0.0, -5.0, float("nan"), float("inf")])
+def test_invalid_corridor_miles_raises_value_error(bad_corridor: float) -> None:
     index = StationSpatialIndex([])
     route = _east_west_route(100.0)
-    with pytest.raises(ValueError, match=match):
-        index.find_corridor_with_adaptive_widening(route, **kwargs)
+    with pytest.raises(ValueError, match="corridor_miles"):
+        index.find_stations_along_route(route, corridor_miles=bad_corridor)
 
 
-def test_corridor_boundary_deduplication_and_nearest_projection() -> None:
+def test_strict_corridor_boundary_deduplication_and_nearest_projection() -> None:
     route = _east_west_route(100.0, step_miles=1.0)
     lat_on, lon_on = _point_along_route(40.0, detour_north_miles=0.0)
     lat_in, lon_in = _point_along_route(50.0, detour_north_miles=9.5)
     lat_out, lon_out = _point_along_route(60.0, detour_north_miles=10.5)
+    lat_far, lon_far = _point_along_route(70.0, detour_north_miles=30.0)
 
     index = StationSpatialIndex(
         [
             _make_station(1, lat_on, lon_on, price="3.10"),
             _make_station(2, lat_in, lon_in, price="3.00"),
             _make_station(3, lat_out, lon_out, price="2.50"),
+            _make_station(4, lat_far, lon_far, price="1.99"),
         ]
     )
 
     hits = index.find_stations_along_route(route, corridor_miles=10.0)
-    # Station 3 (10.5 mi off-route) excluded; Stations 1 and 2 appear ONCE each.
+    # Stations 3 (10.5 mi) and 4 (30 mi) are strictly excluded; Stations 1 and 2 appear ONCE each.
     assert [h.station.opis_id for h in hits] == [1, 2]
 
     assert hits[0].mile_marker == pytest.approx(40.0, abs=1.0)
     assert hits[0].detour_miles == pytest.approx(0.0, abs=0.5)
-    assert hits[0].corridor_tier_miles == 10.0
 
     assert hits[1].mile_marker == pytest.approx(50.0, abs=1.0)
     expected_detour = haversine_miles(lat_in, lon_in, 35.0, lon_in)
@@ -147,102 +136,6 @@ def test_deterministic_sorting_by_mile_price_detour_and_opis_id() -> None:
     hits = index.find_stations_along_route(route, corridor_miles=10.0)
     # All project to mile 20: cheapest (30) first, then price 3.10 ordered by detour then opis_id
     assert [h.station.opis_id for h in hits] == [30, 10, 50, 20]
-
-
-def test_adaptive_widening_does_not_widen_when_base_corridor_is_covered() -> None:
-    route = _east_west_route(200.0, step_miles=2.0)
-    s1_lat, s1_lon = _point_along_route(10.0, detour_north_miles=1.0)
-    s2_lat, s2_lon = _point_along_route(150.0, detour_north_miles=1.0)
-    # Very cheap station 20 miles off-route should NOT be pulled in because base corridor suffices
-    far_lat, far_lon = _point_along_route(80.0, detour_north_miles=20.0)
-
-    index = StationSpatialIndex(
-        [
-            _make_station(1, s1_lat, s1_lon, price="3.50"),
-            _make_station(2, s2_lat, s2_lon, price="3.50"),
-            _make_station(3, far_lat, far_lon, price="2.00"),
-        ]
-    )
-
-    hits = index.find_corridor_with_adaptive_widening(
-        route,
-        corridor_miles=10.0,
-        initial_range_miles=25.0,
-        max_range_miles=500.0,
-        widening_tiers=(25.0, 50.0),
-    )
-    assert [h.station.opis_id for h in hits] == [1, 2]
-    assert all(h.corridor_tier_miles == 10.0 for h in hits)
-
-
-def test_adaptive_widening_skips_short_trips_within_initial_5_percent_range() -> None:
-    route = _east_west_route(20.0, step_miles=2.0)
-    far_lat, far_lon = _point_along_route(10.0, detour_north_miles=20.0)
-    index = StationSpatialIndex([_make_station(1, far_lat, far_lon)])
-
-    # Trip <= 25 mi finishes on initial 5% fuel -> no widening triggered
-    hits = index.find_corridor_with_adaptive_widening(
-        route, corridor_miles=10.0, initial_range_miles=25.0
-    )
-    assert hits == []
-
-
-def test_adaptive_widening_bridges_start_gap_only() -> None:
-    route = _east_west_route(200.0, step_miles=2.0)
-    # No station in 10 mi corridor within first 25 mi, but one exists 18 mi off-route at mile 12.
-    start_lat, start_lon = _point_along_route(12.0, detour_north_miles=18.0)
-    mid_lat, mid_lon = _point_along_route(100.0, detour_north_miles=1.0)
-    # Another 18 mi off-route station at mile 120 (covered segment) must NOT be pulled in!
-    ignored_lat, ignored_lon = _point_along_route(120.0, detour_north_miles=18.0)
-
-    index = StationSpatialIndex(
-        [
-            _make_station(1, start_lat, start_lon, price="3.30"),
-            _make_station(2, mid_lat, mid_lon, price="3.10"),
-            _make_station(3, ignored_lat, ignored_lon, price="2.10"),
-        ]
-    )
-
-    hits = index.find_corridor_with_adaptive_widening(
-        route, corridor_miles=10.0, initial_range_miles=25.0, max_range_miles=500.0
-    )
-    assert [h.station.opis_id for h in hits] == [1, 2]
-    assert hits[0].corridor_tier_miles == 25.0
-    assert hits[1].corridor_tier_miles == 10.0
-
-
-def test_adaptive_widening_bridges_interior_and_end_gaps_progressively() -> None:
-    route = _east_west_route(1100.0, step_miles=5.0)
-    s_start = _make_station(1, *_point_along_route(10.0, detour_north_miles=1.0))
-    # Interior gap 10 -> 580 (570 mi > 500): bridged at tier 25 by station at mile 300 (20 mi away)
-    s_mid_bridge = _make_station(2, *_point_along_route(300.0, detour_north_miles=20.0))
-    s_mid = _make_station(3, *_point_along_route(580.0, detour_north_miles=1.0))
-    # End gap 580 -> 1100 (520 mi > 500): bridged at tier 50 by station at mile 850 (38 mi away)
-    s_end_bridge = _make_station(4, *_point_along_route(850.0, detour_north_miles=38.0))
-
-    index = StationSpatialIndex([s_start, s_mid_bridge, s_mid, s_end_bridge])
-
-    hits = index.find_corridor_with_adaptive_widening(
-        route,
-        corridor_miles=10.0,
-        initial_range_miles=25.0,
-        max_range_miles=500.0,
-        widening_tiers=(25.0, 50.0),
-    )
-    assert [h.station.opis_id for h in hits] == [1, 2, 3, 4]
-    assert [h.corridor_tier_miles for h in hits] == [10.0, 25.0, 10.0, 50.0]
-
-
-def test_adaptive_widening_handles_unbridgeable_desert_gracefully() -> None:
-    route = _east_west_route(1000.0, step_miles=5.0)
-    # Only one station at mile 10; nowhere near mile 500..1000 even at 50 mi corridor
-    s_only = _make_station(1, *_point_along_route(10.0, detour_north_miles=1.0))
-    index = StationSpatialIndex([s_only])
-
-    hits = index.find_corridor_with_adaptive_widening(
-        route, corridor_miles=10.0, initial_range_miles=25.0, max_range_miles=500.0
-    )
-    assert [h.station.opis_id for h in hits] == [1]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -321,9 +214,8 @@ def test_coast_to_coast_query_performance_with_6626_stations() -> None:
     )
 
     t0 = time.perf_counter()
-    hits = index.find_corridor_with_adaptive_widening(route, corridor_miles=10.0)
+    hits = index.find_stations_along_route(route, corridor_miles=10.0)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
     assert len(hits) > 0
-    # Must be comfortably sub-50ms (typically ~2-5ms)
     assert elapsed_ms < 50.0, f"Corridor query took {elapsed_ms:.2f} ms (expected < 50 ms)"
