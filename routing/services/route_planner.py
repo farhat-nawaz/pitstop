@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import time
@@ -182,13 +181,15 @@ class RoutePlanner:
             t_cache = time.perf_counter()
             cached_payload = await cache.aget(cache_key)
             if cached_payload is not None:
-                result = copy.deepcopy(cached_payload)
-                result["summary"]["external_api_calls"] = 0
-                result["summary"]["compute_time_ms"] = round(
-                    (time.perf_counter() - t_cache) * 1000.0, 2
-                )
-                result["summary"]["cached"] = True
-                return result
+                return {
+                    **cached_payload,
+                    "summary": {
+                        **cached_payload["summary"],
+                        "external_api_calls": 0,
+                        "compute_time_ms": round((time.perf_counter() - t_cache) * 1000.0, 2),
+                        "cached": True,
+                    },
+                }
 
         # 1. Resolve start & finish concurrently (0 HTTP calls for local USPlace / ZIP / coords).
         start_loc, finish_loc = await self._resolver.resolve_pair(start, finish)
