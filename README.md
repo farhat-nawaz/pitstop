@@ -36,7 +36,7 @@ uv run python manage.py load_fuel_prices
 uv run uvicorn config.asgi:application --reload
 ```
 
-> **Automatic Fallback & Fast Reload**: If `fuel-prices-for-be-assessment.csv` is absent, `manage.py load_fuel_prices` automatically falls back to the tracked pre-geocoded snapshot `data/fuel-prices-geocoded.csv` (also selectable explicitly via `--from-geocoded`). Running `load_us_places` is recommended so `"City, ST"` and ZIP lookups use 0 external calls.
+> **Automatic Fallback & Fast Reload**: If `data/fuel-prices-for-be-assessment.csv` is absent, `manage.py load_fuel_prices` automatically falls back to the tracked pre-geocoded snapshot `data/fuel-prices-geocoded.csv` (also selectable explicitly via `--from-geocoded`). Running `load_us_places` is recommended so `"City, ST"` and ZIP lookups use 0 external calls.
 
 Interactive OpenAPI 3.1 docs (Swagger UI) are automatically served at:
 - `http://127.0.0.1:8000/api/docs`
@@ -173,7 +173,7 @@ Every route computation strictly enforces and exposes these documented invariant
 - Pydantic v2 (`pydantic-core` in Rust) validates requests and serializes GeoJSON responses cleanly, while auto-generating OpenAPI 3.1 docs at `/api/docs`.
 
 ### 2. Offline Fuel Geocoding & Local `USPlace` Resolution
-Profiling `fuel-prices-for-be-assessment.csv` (8,151 rows) revealed four data realities:
+Profiling `data/fuel-prices-for-be-assessment.csv` (8,151 rows) revealed four data realities:
 1. **No `lat`/`lon` columns**—only text `Address`, `City`, `State`.
 2. **Highway/interstate exit addresses** (e.g., `"I-44, EXIT 283 & US-69"`), which street-level geocoders fail to match.
 3. **620 Canadian rows** across 9 provinces (`AB, BC, MB, NB, NS, ON, QC, SK, YT`) mixed into the file.

@@ -18,7 +18,7 @@ from routing.services.ingestion import (
     persist_fuel_stations,
 )
 
-DEFAULT_RAW_CSV = Path(settings.BASE_DIR) / "fuel-prices-for-be-assessment.csv"
+DEFAULT_RAW_CSV = Path(settings.BASE_DIR) / "data" / "fuel-prices-for-be-assessment.csv"
 DEFAULT_GEOCODED_CSV = Path(settings.BASE_DIR) / "data" / "fuel-prices-geocoded.csv"
 
 
@@ -53,7 +53,7 @@ class Command(BaseCommand):
             "--csv",
             type=str,
             default=None,
-            help="Path to the input CSV file (default: fuel-prices-for-be-assessment.csv).",
+            help="Path to the input CSV file (default: data/fuel-prices-for-be-assessment.csv).",
         )
         parser.add_argument(
             "--from-geocoded",
